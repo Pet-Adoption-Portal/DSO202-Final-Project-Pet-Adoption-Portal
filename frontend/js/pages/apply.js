@@ -62,7 +62,7 @@ export default async function apply({ main, params }) {
       });
       main.innerHTML = resultHtml(true, pet);
     } catch (ex) {
-      if (ex.status === 409) { main.innerHTML = resultHtml(false, pet); return; }
+      if (ex.status === 409 && ex.data?.code === 'PET_TAKEN') { main.innerHTML = resultHtml(false, pet); return; }
       err.textContent = ex.message;
       btn.disabled = false;
       btn.textContent = 'Send application';

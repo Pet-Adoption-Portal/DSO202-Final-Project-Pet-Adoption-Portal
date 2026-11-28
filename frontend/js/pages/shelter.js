@@ -26,7 +26,7 @@ export default async function shelter({ main, params, query, rerender }) {
   main.innerHTML = `<div class="wrap">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="#/shelters">Shelters</a> / ${esc(s.name)}</nav>
     <div class="page-head">
-      <div><h1>${esc(s.name)}</h1><p class="muted">${esc(s.address)}</p></div>
+      <div><h1>${esc(s.name)}</h1><p class="muted">${esc(s.address || s.district)}</p></div>
       <p>${stars(reviews.average)} <span class="muted">${reviews.count ? `${reviews.average} from ${reviews.count} review${reviews.count === 1 ? '' : 's'}` : 'No reviews yet'}</span></p>
     </div>
     <div style="max-width:70ch">

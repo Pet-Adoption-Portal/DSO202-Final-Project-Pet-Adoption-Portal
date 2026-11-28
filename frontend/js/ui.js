@@ -48,6 +48,7 @@ export function statusBadge(status) {
   const labels = {
     available: 'Available', pending: 'Application in review', adopted: 'Adopted',
     submitted: 'In review', approved: 'Approved', rejected: 'Not approved',
+    removed: 'No longer listed', unknown: 'Status unavailable',
   };
   return `<span class="status status-${esc(status)}">${esc(labels[status] || status)}</span>`;
 }
@@ -60,9 +61,9 @@ export function stars(rating) {
 export const heartIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 5 6.4 5c2 0 3.4 1.1 4.2 2.4h2.8C14.2 6.1 15.6 5 17.6 5 21 5 23.1 8.4 21.6 11.8 19.5 16.4 12 21 12 21z"/></svg>`;
 
 /* ---------- Pet artwork ----------
-   Pets in the mock carry no photos, so each one gets a drawn portrait in its
-   coat colour on a prayer-flag-tinted background. A real `imageUrl` from
-   pet-service is used instead when present. */
+   A pet without a photo gets a drawn portrait in its coat colour on a
+   prayer-flag-tinted background. When staff give an https photo link
+   (`imageUrl`), the photo is shown instead. */
 const BG = ['#e4ecf7', '#f8e5e2', '#e2f0e7', '#fbf0d8', '#eef1f0'];
 
 function hash(str) { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }
