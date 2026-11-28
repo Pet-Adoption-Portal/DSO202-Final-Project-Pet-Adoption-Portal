@@ -1,191 +1,117 @@
-# Pet Adoption Portal: website guide
+# pet-portal-app
 
-DSO202 final project, College of Science and Technology.
-Team: Dechen Wangdra Sherpa, Tandin Zangmo, Pema Dolker.
+The Pet Adoption Portal's code: the website and the 14 backend containers (13
+services and the api-gateway). 15 microservices in all, each a small container with
+`/health`, `/ready` and `/metrics`, JSON logs carrying a trace id, and its own
+PostgreSQL schema and role.
 
-This folder holds **step 1** of the project: the complete website (the `frontend` service, #1 of 15).
-It runs on its own today because a built-in **mock API** answers every request inside the browser.
-Later, we replace the mock one service at a time with real containers, and the pages do not change.
+DSO202 final project, College of Science and Technology. Team: Dechen Wangdra Sherpa,
+Tandin Zangmo, Pema Dolker. Deployment (Helm, Argo CD, KEDA, monitoring) lives in
+the second repository, **pet-portal-config**.
 
----
+There is no demo or seed data anywhere. The first admin comes from a Secret;
+shelters register through the website and wait for approval; staff list real pets.
 
-## 1. Run it (pick one)
+## The 15 services
 
-You only need a browser. Choose whichever tool you already have.
+| # | Service | Owns (schema / stream) | Calls | Events |
+|---|---|---|---|---|
+| 1 | frontend | static site (nginx) | api-gateway (through the Ingress) | |
+| 2 | api-gateway | rate-limit counters (Redis) | all 12 routed services, via the etcd registry | |
+| 3 | signup | `signup.registrations` (audit) | shelter, login, profile (saga with compensation) | |
+| 4 | login | `login.credentials`, `login.refresh_tokens` | profile | |
+| 5 | profile | `profile.profiles` | | |
+| 6 | pet | `pet.pets` | adoption, shelter | publishes pet.created / pet.updated / pet.deleted |
+| 7 | search | `search.*` read model | | consumes pet.*, availability.changed, shelter.updated |
+| 8 | shelter | `shelter.shelters` | | publishes shelter.updated |
+| 9 | favorites | `favorites.favorites` | | consumes pet.deleted |
+| 10 | adoption | `adoption.availability`, `adoption.applications` | pet, shelter, profile | publishes availability.changed, application.submitted, application.decided; consumes pet.created, pet.deleted |
+| 11 | review | `review.reviews` | shelter, profile | |
+| 12 | history | `history.entries` | | consumes application.decided |
+| 13 | notification | `notification.notifications` | | consumes application.decided; publishes email.queue |
+| 14 | email-worker | (Redis only) | Mailpit over SMTP | consumes email.queue; publishes email.sent |
+| 15 | reporting | `reporting.*` read model | | consumes pet.*, availability.changed, application.*, shelter.updated, email.sent |
 
-### Option A: Python (quickest)
+The routes are in `docs/API-CONTRACT.md`.
+
+## How it is built
+
+* **One template, 14 times.** `libs/common/` gives every service the same HTTP layer
+  (routing, JSON errors, 64 KB body limit, probes, metrics, graceful shutdown), the
+  PostgreSQL pool and migrations, Redis Streams, the etcd registry client, tracing
+  and logging. A service is one `src/server.js` plus `migrations/*.sql`. One
+  `Dockerfile` builds any of them: `--build-arg SERVICE=<name>`.
+* **The one-winner rule** (`services/adoption/src/server.js`): applying is one
+  conditional `UPDATE availability ... WHERE status = 'available'` in a transaction.
+  PostgreSQL serialises updates of the same row, so exactly one wins however many pods
+  run. A partial unique index on applications is a second guard in the database itself.
+* **No lost or doubled events.** Producers write events into an `outbox` table in the
+  same transaction as the change; a relay sends them to Redis. Consumers record
+  processed event ids in the same transaction as their own writes, so redelivery does
+  nothing. Failing messages retry, then go to `<stream>.dlq`.
+* **Security.** The gateway is the only door: it strips client-sent identity headers,
+  verifies RS256 JWTs (it holds only the public key), applies rate limits shared in
+  Redis, and refuses `/internal/*`. Passwords are scrypt (OWASP parameters), refresh
+  tokens rotate and reuse revokes the session family, five wrong passwords lock the
+  account for 15 minutes. All SQL is parameterised. The website has a strict
+  Content-Security-Policy. Containers run as non-root with read-only filesystems.
+* **Registry.** Services register their pod address in etcd with a 15 s lease; the
+  gateway watches it and routes round-robin, falling back to Kubernetes Service DNS if
+  etcd is unavailable. The gateway also watches live settings (rate limits, read-only
+  maintenance mode) in etcd.
+* **Telemetry.** Every request is a trace (OpenTelemetry: http, fetch, pg, ioredis,
+  and across Redis Streams through a `traceparent` field on each event); every log line
+  carries its trace id; every service exposes the same RED metrics.
+
+## Run it locally
+
+With Docker:
 ```bash
-cd pet-adoption-portal/frontend
-python3 -m http.server 8080        # Windows: py -m http.server 8080
+./local/setup.sh                                   # passwords + JWT keys into local/.secrets (git-ignored)
+docker compose -f local/docker-compose.yml --env-file local/.secrets/.env up --build
+# website  http://localhost:8000     mail inbox  http://localhost:8025
+# admin login: see local/.secrets/.env (ADMIN_EMAIL / ADMIN_PASSWORD)
 ```
-Open **http://localhost:8080**
 
-### Option B: Node
+## Tests
+
 ```bash
-cd pet-adoption-portal/frontend
-npx serve -l 8080 .
+npm ci
+npm test                                           # unit tests (shared library)
+BASE_URL=http://localhost:8000/api ADMIN_EMAIL=... ADMIN_PASSWORD=... npm run test:integration
+node tests/load/one-winner.mjs --base http://localhost:8000/api --users 2000 --pets 10   # E2 without k6
+node tests/e2e/browser.mjs --url http://localhost:8000 --out shots/                       # browser journey + screenshots (needs playwright)
+```
+`tests/integration/journey.test.js` walks the whole adoption journey through the
+gateway (12 checks, including forged headers, refresh-token reuse and compensation on
+a failed signup). CI runs unit tests, the journey test and a 300-user one-winner race
+against docker compose on every push, then builds, scans and pushes the images and
+updates pet-portal-config (`.github/workflows/ci.yml`).
+
+## Layout
+
+```
+frontend/              service 1: the website (no build step; nginx-unprivileged image)
+services/<name>/       src/server.js and migrations/*.sql for services 2-15
+libs/common/           shared library (http, db, migrate, events, registry, client, metrics, tracing, logger)
+db/bootstrap.sh        creates the 12 roles and schemas (also used by the cluster's db-bootstrap Job)
+local/                 docker compose for development and CI
+tests/                 unit, integration (journey), load (one-winner), e2e (browser)
+scripts/build-images.sh  build all 15 images; load them into Kind or push them
+Dockerfile             one image recipe for every Node service
 ```
 
-### Option C: Docker (this is how it runs in Kubernetes)
-```bash
-cd pet-adoption-portal/frontend
-docker build -t pet-portal/frontend:0.1.0 .
-docker run --rm -p 8080:8080 pet-portal/frontend:0.1.0
-```
-Open **http://localhost:8080**, and check the probe: `curl localhost:8080/health`.
+## Configuration (environment variables)
 
-> Do not open `index.html` by double-clicking. Browsers block ES modules from `file://`, so you will see a blank page. Always use a server.
-
-### Demo accounts (password `password123`)
-
-| Role | Email | What to try |
+| Variable | Used by | Meaning |
 |---|---|---|
-| Adopter | `adopter@demo.bt` | Save pets, apply, see notifications, review a shelter |
-| Shelter staff | `staff@thimphurescue.bt` | List a pet, approve or reject applications |
-| Staff (2nd shelter) | `staff@parohaven.bt` | Shows staff only see their own shelter |
-| Admin | `admin@demo.bt` | Approve "Bumthang Friends of Animals", see the email outbox |
-
-The login page has one-click buttons for these. Data lives in your browser's localStorage;
-**Admin → Reset demo data** brings everything back to the start.
-
----
-
-## 2. A 5-minute demo script
-
-1. **Home**: the five newest pets hang on a prayer-flag line. Search or use the quick chips.
-2. **Find a pet**: filter by animal, age, sex, size, "good with", shelter. Filters stay in the URL.
-3. Log in as **Adopter**, open **Tashi**, press the heart, then **Apply to adopt Tashi**.
-4. Open Tashi's apply page again: you get *"Tashi already has an application"*. That is the
-   **one-winner rule** (objective O3, experiment E2) working.
-5. Log out, log in as **Shelter staff**. The dashboard lists Tashi's application. Approve it with a note.
-6. Log in as **Adopter** again: a notification is waiting, Tashi is "Adopted", History shows the outcome,
-   and you can review the shelter.
-7. Log in as **Admin**: the email-worker outbox has the email; approve the pending Bumthang shelter.
-8. Click **Request log** in the footer at any time: every call shows the path, **which microservice
-   answered**, the status and the time, plus each event and the services that consumed it.
-   This is a good slide for the presentation because it shows the architecture live.
-
----
-
-## 3. Folder structure
-
-```
-pet-adoption-portal/
-├── README.md                 this guide
-├── docs/
-│   └── API-CONTRACT.md       every endpoint each service must implement (the spec for step 2)
-└── frontend/                 service #1: static site served by nginx
-    ├── index.html            app shell: top bar, <main>, footer, request-log drawer
-    ├── config.js             runtime config: apiMode 'mock' or 'live' (a ConfigMap in K8s)
-    ├── css/styles.css        all styling (prayer-flag palette, responsive)
-    ├── assets/favicon.svg
-    ├── js/
-    │   ├── app.js            hash router, role guards, nav bar, request log
-    │   ├── api.js            the ONLY file that talks to the backend (mock or fetch)
-    │   ├── auth.js           JWT session in sessionStorage
-    │   ├── favorites.js      saved-pets cache + heart buttons
-    │   ├── ui.js             escaping, formatting, toasts, pet drawings, pet card
-    │   ├── mock/
-    │   │   ├── db.js         seed data, split per owning service
-    │   │   └── server.js     fake gateway + 13 services + event streams
-    │   └── pages/            one file per screen (below)
-    ├── nginx.conf            port 8080, /health, caching, security headers
-    ├── Dockerfile            nginx-unprivileged image (non-root)
-    └── .dockerignore
-```
-
-No build step, no npm packages, no framework. The whole image is about 50 MB and idles under 10 MiB,
-which matters for our memory budget (proposal section 11).
-
----
-
-## 4. Pages and the services behind them
-
-| Route | Page file | Who | Services it calls |
-|---|---|---|---|
-| `#/` | home.js | everyone | search, shelter |
-| `#/pets` | browse.js | everyone | search, shelter |
-| `#/pets/:id` | pet.js | everyone | pet, adoption, shelter, review, search, favorites |
-| `#/apply/:id` | apply.js | adopter | pet, profile, **adoption** (one-winner rule) |
-| `#/login` | login.js | everyone | login |
-| `#/signup` | signup.js | everyone | signup, login |
-| `#/profile` | profile.js | logged in | profile (+ shelter for staff) |
-| `#/favorites` | favorites.js | adopter | favorites, pet |
-| `#/applications` | applications.js | adopter | adoption, history |
-| `#/notifications` | notifications.js | logged in | notification |
-| `#/shelters`, `#/shelters/:id` | shelters.js, shelter.js | everyone | shelter, review, search |
-| `#/staff` | staff.js | staff | shelter, adoption, pet |
-| `#/staff/pets/new`, `#/staff/pets/:id/edit` | pet-form.js | staff | pet |
-| `#/reports` | reports.js | staff, admin | reporting |
-| `#/admin` | admin.js | admin | shelter, email-worker outbox |
-
-Every one of the 15 services is used by at least one screen, and api-gateway sits in front of all of them.
-
----
-
-## 5. How the code works
-
-**Request flow.** A page calls `api.get('/pets/123')`. `api.js` adds the JWT and either:
-- **mock mode**: hands the call to `mock/server.js`, which acts like the gateway (checks the token once,
-  finds the owning service by path, runs it, returns `{status, data, service}`), or
-- **live mode**: `fetch('/api/pets/123')`, which the Ingress sends to the real api-gateway.
-
-**Events.** Side effects are not done inside the request. Approving an application publishes
-`application.decided`; notification, history and reporting each consume it, and notification puts a
-message on `email.queue` for email-worker. Each consumer remembers event ids so a duplicate delivery
-does nothing (Redis Streams is at-least-once).
-
-**The one-winner rule.** In `mock/server.js` look for `THE ONE-WINNER RULE`. It checks
-`availability.status === 'available'` and flips it to `pending` in one step, exactly like the single SQL
-`UPDATE ... WHERE status = 'available'` adoption service will run in PostgreSQL.
-
-**Roles.** `app.js` has a route table with allowed roles. Logged-out users are sent to login with a
-`next` link back; wrong roles get a clear message. The mock enforces the same rules server-side,
-because in the real system the UI check is only a convenience.
-
-**Security habits already in place.** All user text goes through `esc()` before HTML; the token is in
-sessionStorage (gone when the tab closes); nginx sends `X-Content-Type-Options`, `X-Frame-Options`,
-`Referrer-Policy`; the container runs as non-root on port 8080.
-
----
-
-## 6. Switching to the real backend (later steps)
-
-`config.js`:
-```js
-window.__PORTAL_CONFIG__ = { apiMode: 'live', apiBase: '/api', environment: 'dev' };
-```
-In Kubernetes we don't edit the file inside the image. A ConfigMap is mounted over it:
-```yaml
-volumeMounts:
-  - name: portal-config
-    mountPath: /usr/share/nginx/html/config.js
-    subPath: config.js
-```
-so the same image tag runs in `pet-portal-dev` and `pet-portal-prod`. The footer badge shows
-"Mock API" or "Live API (dev)" so you always know which one you're looking at.
-
-Live mode is all or nothing: every service in the contract must answer. While we build services one
-by one, keep using mock mode in the browser and test each new service on its own with `curl` against
-the contract in `docs/API-CONTRACT.md`.
-
----
-
-## 7. Changing things
-
-- **Add a pet field**: add it to the seed in `mock/db.js`, `pickPet()` in `mock/server.js`, the form in
-  `pages/pet-form.js`, and the table in `pages/pet.js`. Then update `docs/API-CONTRACT.md`.
-- **Add a page**: create `js/pages/x.js` exporting `async function ({ main, params, query, rerender })`,
-  import it in `app.js`, add a row to `routes`.
-- **Colours and fonts**: CSS variables at the top of `css/styles.css`.
-- **Data looks wrong after editing seed data**: Admin → Reset demo data (or clear site data in the browser).
-
-## 8. Troubleshooting
-
-| Problem | Fix |
-|---|---|
-| Blank page | You opened the file directly. Run a server (section 1). Check the browser console. |
-| Fonts look plain | Google Fonts could not load (offline). The site falls back to system fonts; nothing breaks. |
-| Port 8080 in use | Use another port: `python3 -m http.server 5500`. |
-| "Cannot reach the server" | `config.js` is in live mode but no gateway is running. Set `apiMode: 'mock'`. |
-| Old data after code changes | Reset demo data from the admin page. |
+| `SERVICE_NAME`, `PORT`, `DEPLOY_ENV`, `LOG_LEVEL` | all | identity, port (8080), environment, log level |
+| `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `DB_SCHEMA`, `DB_POOL_MAX` | services with a schema | own role and schema only |
+| `REDIS_URL` | services with events, gateway | Redis Streams and rate limits |
+| `ETCD_ENDPOINTS` | all | registry members (comma separated) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_SAMPLER_ARG` | all | where traces go; ratio of new traces |
+| `<SERVICE>_URL` | callers | for example `SHELTER_URL=http://shelter:8080` |
+| `JWT_PRIVATE_KEY_FILE` / `JWT_PUBLIC_KEY_FILE` | login / gateway | RS256 key pair |
+| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | signup | first admin, created once |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_RATE_PER_SECOND` | email-worker | mail server and per-pod send limit |
+| `SCRYPT_LOG_N`, `SCRYPT_P` | login | password hashing cost (defaults: 13, 10) |

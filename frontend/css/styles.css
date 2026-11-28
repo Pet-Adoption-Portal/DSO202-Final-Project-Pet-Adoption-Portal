@@ -296,9 +296,6 @@ table.data tr:last-child td { border-bottom: 0; }
 .auth-side h2 { color: #fff; font-size: 2rem; max-width: 14ch; }
 .auth-form { padding: 56px 16px; display: flex; justify-content: center; }
 .auth-form .inner { width: 100%; max-width: 420px; }
-.demo-accounts { border-top: 1px solid rgba(255,255,255,.25); padding-top: 18px; font-size: .92rem; }
-.demo-accounts button { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.3); color: #fff; border-radius: var(--r-sm); padding: 8px 12px; font: 700 .9rem var(--font-body); cursor: pointer; margin: 4px 6px 0 0; }
-.demo-accounts button:hover { background: rgba(255,255,255,.2); }
 .role-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
 .role-pick label { border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 12px 14px; cursor: pointer; font-weight: 400; }
 .role-pick input { margin-right: 8px; }

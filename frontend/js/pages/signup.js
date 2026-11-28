@@ -48,8 +48,8 @@ export default async function signup({ main, query }) {
     const body = Object.fromEntries(new FormData(form));
     try {
       await api.post('/signup', body);
-      const { token, user } = await api.post('/login', { email: body.email, password: body.password });
-      setSession(token, user);
+      const { token, user, refreshToken } = await api.post('/login', { email: body.email, password: body.password });
+      setSession(token, user, refreshToken);
       location.hash = next || (user.role === 'staff' ? '#/staff' : '#/pets');
       window.dispatchEvent(new Event('session-changed'));
     } catch (ex) {

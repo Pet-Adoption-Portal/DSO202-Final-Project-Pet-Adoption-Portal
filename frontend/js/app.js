@@ -1,7 +1,7 @@
 // App shell: hash router, navigation bar, request-log drawer.
 
-import { api, getLog, onLog, config } from './api.js';
-import { currentUser, clearSession, is } from './auth.js';
+import { api, getLog, onLog, config, logout } from './api.js';
+import { currentUser, is } from './auth.js';
 import { esc, $ } from './ui.js';
 import { loadFavorites, resetFavorites } from './favorites.js';
 
@@ -91,9 +91,10 @@ function renderNav(path) {
   }
   const nav = $('#nav');
   nav.innerHTML = html;
-  $('#logoutBtn')?.addEventListener('click', () => {
-    clearSession();
+  $('#logoutBtn')?.addEventListener('click', async () => {
+    await logout();
     resetFavorites();
+    document.getElementById('toasts')?.replaceChildren(); // messages from the previous session
     location.hash = '#/';
     window.dispatchEvent(new Event('session-changed'));
   });
@@ -121,28 +122,37 @@ async function render() {
   await Promise.all([refreshUnread(), loadFavorites()]);
   if (id !== renderId) return;
   renderNav(path);
+  // Each page renders into its own detached element, which replaces <main>'s content
+  // only if the user is still on that page when it finishes. Without this, a slow
+  // page could finish after the user has moved on and overwrite the newer page.
+  const view = document.createElement('div');
+  view.className = 'view';
   try {
-    await page({ main, params, query, rerender: render, isCurrent: () => id === renderId });
+    await page({ main: view, params, query, rerender: render, isCurrent: () => id === renderId });
   } catch (err) {
     if (id !== renderId) return;
-    main.innerHTML = `<div class="wrap wrap-narrow"><h1>Something went wrong</h1><p class="form-error">${esc(err.message)}</p><a class="btn btn-outline" href="#/">Go to home</a></div>`;
+    view.innerHTML = `<div class="wrap wrap-narrow"><h1>Something went wrong</h1><p class="form-error">${esc(err.message)}</p><a class="btn btn-outline" href="#/">Go to home</a></div>`;
   }
-  if (id === renderId) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
+  if (id !== renderId) return;
+  main.replaceChildren(view);
+  window.scrollTo(0, 0);
+  main.focus({ preventScroll: true });
+  view.querySelector('[autofocus]')?.focus();
 }
 
 /* ---------- request log drawer ---------- */
 function renderLog() {
   $('#logList').innerHTML = getLog().map((e) => e.type === 'event'
     ? `<li class="ev"><span class="m">event</span><span>${esc(e.stream)}</span><span>to ${esc(e.consumers.join(', '))}</span></li>`
-    : `<li><span class="m">${esc(e.method)}</span><span>${esc(e.path)}<br><span class="svc">${esc(e.service)}</span>, ${e.ms} ms</span><span class="${e.status < 400 ? 'code-ok' : 'code-bad'}">${e.status}</span></li>`
+    : `<li><span class="m">${esc(e.method)}</span><span>${esc(e.path)}<br><span class="svc">${esc(e.service)}</span>${e.pod ? ` <span class="muted small">${esc(e.pod)}</span>` : ''}, ${e.ms} ms</span><span class="${e.status < 400 ? 'code-ok' : 'code-bad'}">${e.status}</span></li>`
   ).join('') || '<li>No requests yet.</li>';
 }
 
 function init() {
   const env = $('#envBadge');
-  env.className = 'env' + (config.apiMode === 'live' ? ' env-live' : '');
-  env.textContent = config.apiMode === 'live' ? `Live API (${config.environment})` : 'Mock API';
-  env.title = config.apiMode === 'live' ? `Calls go to ${config.apiBase}` : 'All data is simulated in this browser';
+  env.className = 'env env-live';
+  env.textContent = `Live API (${config.environment})`;
+  env.title = `Calls go to ${config.apiBase}`;
 
   $('#navToggle').addEventListener('click', () => {
     const open = $('#nav').classList.toggle('open');
