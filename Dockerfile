@@ -21,6 +21,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean -
 FROM ${NODE_IMAGE}
 ARG SERVICE
 ARG VERSION=dev
+ARG SOURCE=https://github.com/pemadolker/pet-portal-app
 RUN test -n "${SERVICE}" || (echo "build with --build-arg SERVICE=<name>" && false)
 # Latest Alpine security fixes, and no npm/corepack at runtime: the services never
 # use them, and they are the usual source of scanner findings in Node images.
@@ -30,7 +31,7 @@ RUN apk upgrade --no-cache \
 
 LABEL org.opencontainers.image.title="pet-portal/${SERVICE}" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.source="https://github.com/<team>/pet-portal-app"
+      org.opencontainers.image.source="${SOURCE}"
 
 ENV NODE_ENV=production \
     SERVICE_NAME=${SERVICE} \

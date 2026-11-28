@@ -13,6 +13,9 @@ const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return
 const BASE = arg('base', process.env.BASE_URL || 'http://127.0.0.1:8080/api');
 const USERS = Number(arg('users', 2000));
 const PETS = Number(arg('pets', 10));
+// How many adopters are created at once during setup (signup + login hash passwords,
+// which is deliberately slow). Lower it on a slow machine; the race itself is unchanged.
+const SETUP_CONCURRENCY = Number(arg('concurrency', 40));
 const ADMIN_EMAIL = arg('admin-email', process.env.ADMIN_EMAIL || 'admin@portal.local');
 const ADMIN_PASSWORD = arg('admin-password', process.env.ADMIN_PASSWORD || 'change-me-admin-pw');
 const run = `e2-${Date.now().toString(36)}`;
@@ -47,7 +50,7 @@ for (let p = 0; p < PETS; p++) {
 }
 
 const t0 = Date.now();
-const tokens = await pool([...Array(USERS).keys()], 40, async (k) => {
+const tokens = await pool([...Array(USERS).keys()], SETUP_CONCURRENCY, async (k) => {
   const email = `${run}-u${k}@load.test`;
   must(await call('POST', '/signup', { name: `Adopter ${k}`, email, password: 'load-test-pass' }), 201, `signup ${k}`);
   return must(await call('POST', '/login', { email, password: 'load-test-pass' }), 200, `login ${k}`).token;
