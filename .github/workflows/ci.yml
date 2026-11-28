@@ -7,7 +7,7 @@
 #             Argo CD sees the commit and syncs dev. CI never touches the cluster.
 name: ci
 on:
-  push: { branches: [main] }
+  push: { branches: [main, master] }
   pull_request:
 permissions:
   contents: read
